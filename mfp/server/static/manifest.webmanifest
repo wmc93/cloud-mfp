@@ -1,0 +1,12 @@
+{
+  "name": "EPSON L4260 雲端事務機",
+  "short_name": "雲端事務機",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#e9eef5",
+  "theme_color": "#0a64d8",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

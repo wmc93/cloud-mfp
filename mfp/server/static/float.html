@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雲端事務機・漂浮方塊</title>
+<style>
+  :root { --brand: #0a64d8; --ink: #14202e; --muted: #5d6b7c; --ok: #1a9e5a; --warn: #e09a00; --bad: #d93025;
+          --glass: rgba(240, 245, 252, .58); --edge: rgba(255, 255, 255, .8); }
+  /* The desktop app shapes this window: it is exactly the box, its corners are cut by the window and the whole
+     window is drawn see-through. So the page itself paints edge to edge. */
+  html, body { margin: 0; height: 100%; overflow: hidden; color: var(--ink); background: #e4ecf7;
+               font-family: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei", system-ui, sans-serif;
+               -webkit-user-select: none; user-select: none; }
+  #wrap { position: fixed; inset: 0; display: flex; }
+
+  /* ---------------- the cube */
+  #cube { position: relative; flex: 1; border-radius: 28.6vw; display: grid; place-items: center; cursor: grab;
+          background: radial-gradient(120% 90% at 30% 15%, #ffffff 0%, #eaf1fb 45%, #d6e3f5 100%);
+          box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .9), inset 0 -12px 22px rgba(10, 100, 216, .12);
+          transition: background .2s; }
+  #cube svg { width: 43vw; height: 43vw; color: var(--brand); transition: color .2s, transform .2s; pointer-events: none; }
+  #cube.over { background: radial-gradient(120% 90% at 30% 15%, #5aa2ff 0%, #1f74e3 55%, #0a58c2 100%); }
+  #cube.over svg { color: #fff; transform: translateY(-2px) scale(1.08); }
+  #cube.nope { animation: nope .4s; }
+  @keyframes nope { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+  #cube.sent { background: radial-gradient(120% 90% at 30% 15%, #6fdc9f 0%, #23a862 60%, #188a4f 100%); }
+  #cube.sent svg { color: #fff; }
+  #dot { position: absolute; top: 13vw; right: 13vw; width: 10.7vw; height: 10.7vw; border-radius: 50%; background: #9aa6b4;
+         box-shadow: 0 0 0 2px rgba(255, 255, 255, .8); }
+  #dot.ok { background: var(--ok); } #dot.warn { background: var(--warn); } #dot.bad { background: var(--bad); }
+  #badge { position: absolute; bottom: 9.5vw; left: 0; right: 0; text-align: center; font-size: 11.9vw; font-weight: 600;
+           color: var(--muted); pointer-events: none; white-space: nowrap; }
+  body.tiny #badge { display: none; }
+  #cube.over #badge, #cube.sent #badge { color: #fff; }
+
+  /* ---------------- the print panel */
+  #panel { display: none; flex: 1; box-sizing: border-box; padding: 16px; border-radius: 20px;
+           background: linear-gradient(180deg, #fbfcfe, #eef3fa); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .9);
+           transform-origin: bottom right; animation: pop .24s cubic-bezier(.3, 1.4, .5, 1); }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  body.open #cube { display: none; }
+  body.open #panel { display: block; }
+  .head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .head svg { width: 20px; height: 20px; color: var(--brand); flex: none; }
+  .head b { font-size: 15px; }
+  #files { margin: 0 0 12px; padding: 0; list-style: none; font-size: 12px; color: var(--muted); max-height: 54px; overflow: auto; }
+  #files li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row { display: flex; align-items: center; justify-content: space-between; margin: 9px 0; font-size: 14px; }
+  .seg { display: flex; background: rgba(93, 107, 124, .14); border-radius: 999px; padding: 3px; }
+  .seg button { border: 0; background: transparent; padding: 6px 13px; border-radius: 999px; font: inherit; font-size: 13px;
+                color: var(--muted); cursor: pointer; }
+  .seg button.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
+  .stepper { display: flex; align-items: center; background: rgba(93, 107, 124, .14); border-radius: 999px; padding: 3px; }
+  .stepper button { width: 30px; height: 30px; border-radius: 50%; border: 0; background: #fff; font-size: 17px; cursor: pointer;
+                    color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+  .stepper span { width: 34px; text-align: center; font-weight: 700; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; }
+  .actions button { flex: 1; border: 0; border-radius: 12px; padding: 10px; font: inherit; font-weight: 600; cursor: pointer; }
+  #cancel { background: rgba(93, 107, 124, .16); color: var(--ink); }
+  #go { background: linear-gradient(180deg, #2f80ea, var(--brand)); color: #fff; box-shadow: 0 6px 16px rgba(10, 100, 216, .35); }
+  #go:disabled { opacity: .6; }
+  #msg { min-height: 1.2em; margin-top: 8px; font-size: 12px; color: var(--muted); text-align: center; }
+  #msg.bad { color: var(--bad); }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="cube" class="pywebview-drag-region" title="拖檔案進來列印・雙擊開啟主畫面">
+    <span id="dot"></span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+      <rect x="6" y="14" width="12" height="7" rx="1"/></svg>
+    <span id="badge">拖進來</span>
+  </div>
+
+  <div id="panel" role="dialog" aria-label="列印設定">
+    <div class="head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+        <rect x="6" y="14" width="12" height="7" rx="1"/></svg>
+      <b id="head-title">列印</b>
+    </div>
+    <ul id="files"></ul>
+    <div class="row"><span>色彩</span>
+      <div class="seg" data-seg="color"><button data-val="1" class="on">彩色</button><button data-val="0">黑白</button></div></div>
+    <div class="row"><span>單雙面</span>
+      <div class="seg" data-seg="duplex"><button data-val="one-sided" class="on">單面</button><button data-val="long-edge">雙面</button></div></div>
+    <div class="row"><span>份數</span>
+      <div class="stepper"><button id="minus" aria-label="減少">−</button><span id="copies">1</span><button id="plus" aria-label="增加">＋</button></div></div>
+    <div class="actions"><button id="cancel">取消</button><button id="go">列印</button></div>
+    <div id="msg"></div>
+  </div>
+</div>
+
+<script>
+const TOKEN_KEY = "mfp_token";
+const SUPPORTED = /\.(pdf|png|jpe?g|bmp|gif|tiff?|webp|txt|md|csv|log)$/i;
+// [width, height, corner radius, opacity] of the desktop window; the cube grows a little while a file is over it.
+// The cube's size comes from Settings (float_size); everything inside it scales with the window (vw units).
+let SMALL = [84, 84, 24, 0.82], HOVER = [98, 98, 28, 0.9];
+const BIG = [272, 300, 20, 0.985];
+async function loadSize() {
+  try {
+    const r = await fetch("/api/settings", { headers: { Authorization: `Bearer ${token()}` } });
+    const px = Math.max(56, Math.min(140, +(await r.json()).float_size || 84));
+    const big = Math.round(px * 1.17);
+    SMALL = [px, px, Math.round(px * 0.286), 0.82];
+    HOVER = [big, big, Math.round(big * 0.286), 0.9];
+    document.body.classList.toggle("tiny", px < 72);
+  } catch (_) { /* keep the defaults */ }
+}
+async function applySize() {   // called by the desktop app when the size changes in Settings
+  await loadSize();
+  if (!document.body.classList.contains("open")) await size(SMALL);
+}
+const $ = (s) => document.querySelector(s);
+if (location.hash.startsWith("#token=")) {
+  localStorage.setItem(TOKEN_KEY, decodeURIComponent(location.hash.slice(7)));
+  history.replaceState(null, "", location.pathname);
+}
+const token = () => localStorage.getItem(TOKEN_KEY) || "";
+const desk = () => (window.pywebview && window.pywebview.api) || null;
+async function size([w, h, r, a]) { try { await desk()?.float_size(w, h, r, a); } catch (_) { /* browser preview */ } }
+
+let files = [];
+let copies = 1;
+
+// ---------------- drag and drop
+const cube = $("#cube");
+let depth = 0;
+const isOpen = () => document.body.classList.contains("open");
+document.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  if (isOpen()) return;
+  if (depth++ === 0) { cube.classList.add("over"); $("#badge").textContent = "放開列印"; size(HOVER); }
+});
+document.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+document.addEventListener("dragleave", () => {
+  if (isOpen() || --depth > 0) return;
+  depth = 0;
+  cube.classList.remove("over");
+  $("#badge").textContent = "拖進來";
+  size(SMALL);
+});
+document.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  depth = 0;
+  const dropped = [...(e.dataTransfer?.files || [])];
+  const ok = dropped.filter((f) => SUPPORTED.test(f.name));
+  if (!ok.length) {
+    cube.classList.remove("over");
+    if (!isOpen()) size(SMALL);
+    cube.classList.add("nope");
+    $("#badge").textContent = dropped.length ? "不支援" : "拖進來";
+    setTimeout(() => { cube.classList.remove("nope"); $("#badge").textContent = "拖進來"; }, 1600);
+    return;
+  }
+  if (isOpen()) { files = files.concat(ok); showFiles(); return; }
+  files = ok;
+  await new Promise((r) => setTimeout(r, 180));   // the cube is already a little bigger; then the settings pop out
+  await open();
+});
+
+async function open() {
+  cube.classList.remove("over");
+  $("#badge").textContent = "拖進來";
+  await size(BIG);
+  document.body.classList.add("open");
+  $("#msg").textContent = "";
+  $("#msg").className = "";
+  $("#go").disabled = false;
+  showFiles();
+}
+async function close() {
+  document.body.classList.remove("open");
+  files = [];
+  await size(SMALL);
+}
+function showFiles() {
+  $("#head-title").textContent = files.length > 1 ? `列印 ${files.length} 個檔案` : "列印";
+  $("#files").innerHTML = files.map((f) => `<li>${f.name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</li>`).join("");
+}
+
+// ---------------- options
+document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+}));
+const seg = (name) => document.querySelector(`[data-seg="${name}"] .on`).dataset.val;
+$("#minus").onclick = () => { copies = Math.max(1, copies - 1); $("#copies").textContent = copies; };
+$("#plus").onclick = () => { copies = Math.min(99, copies + 1); $("#copies").textContent = copies; };
+$("#cancel").onclick = close;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("open")) close(); });
+
+$("#go").onclick = async () => {
+  const go = $("#go");
+  go.disabled = true;
+  const options = { copies, color: seg("color") === "1", duplex: seg("duplex") };
+  let sent = 0;
+  try {
+    for (const f of files) {
+      $("#msg").textContent = `送出中…（${sent + 1}/${files.length}）`;
+      const fd = new FormData();
+      fd.append("file", f, f.name);
+      fd.append("title", f.name.replace(/\.[^.]+$/, ""));
+      fd.append("options", JSON.stringify(options));
+      fd.append("hold", "false");
+      const r = await fetch("/api/jobs", { method: "POST", body: fd, headers: { Authorization: `Bearer ${token()}` } });
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body.detail || `HTTP ${r.status}`);
+      }
+      sent++;
+    }
+    $("#msg").textContent = `已送出 ${sent} 個檔案`;
+    await new Promise((r) => setTimeout(r, 900));
+    await close();
+    cube.classList.add("sent");
+    $("#badge").textContent = "已送出";
+    setTimeout(() => { cube.classList.remove("sent"); $("#badge").textContent = "拖進來"; }, 2200);
+  } catch (err) {
+    $("#msg").textContent = "失敗：" + err.message;
+    $("#msg").className = "bad";
+    go.disabled = false;
+  }
+};
+
+// ---------------- open the main window
+cube.addEventListener("dblclick", () => desk()?.open_main());
+
+// ---------------- printer status dot
+const REASON = [["media-jam", "卡紙"], ["media-needed", "缺紙"], ["media-empty", "缺紙"], ["marker-supply-empty", "墨水用盡"],
+                ["door-open", "蓋子未關"], ["cover-open", "蓋子未關"]];
+async function status() {
+  const dot = $("#dot");
+  try {
+    const r = await fetch("/api/devices", { headers: { Authorization: `Bearer ${token()}` } });
+    const dev = (await r.json()).find((d) => d.online) || null;
+    const reasons = (dev?.status?.reasons || []).join(" ");
+    const problem = REASON.find(([k]) => reasons.includes(k));
+    dot.className = !dev ? "bad" : problem ? "warn" : "ok";
+    cube.title = (!dev ? "印表機離線" : problem ? `印表機${problem[1]}` : `${dev.name}：可以列印`) +
+      "\n拖檔案進來列印・雙擊開啟主畫面";
+  } catch (_) { dot.className = "bad"; }
+}
+status();
+setInterval(status, 8000);
+loadSize();
+</script>
+</body>
+</html>
